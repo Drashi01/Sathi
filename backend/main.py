@@ -52,12 +52,18 @@ def health_check():
         "version": "4.0.0"
     }
 
+VALID_SCENARIOS = ("medical", "fire", "police", "unified")
+VALID_STRATEGIES = ("sathi", "greedy")
+
+def _validate_scenario(scenario: str) -> None:
+    if scenario not in VALID_SCENARIOS:
+        raise HTTPException(status_code=400, detail="Invalid scenario type")
+
 @app.post("/api/simulate", response_model=SimulationResult)
 def run_simulation(req: SimulateRequest):
-    if req.strategy not in ("sathi", "greedy"):
+    if req.strategy not in VALID_STRATEGIES:
         raise HTTPException(status_code=400, detail="Strategy must be 'sathi' or 'greedy'")
-    if req.scenario not in ("medical", "fire", "police", "unified"):
-        raise HTTPException(status_code=400, detail="Invalid scenario type")
+    _validate_scenario(req.scenario)
         
     engine = SimulationEngine(strategy=req.strategy, scenario=req.scenario, seed=req.seed)
     result = engine.run()
@@ -65,6 +71,7 @@ def run_simulation(req: SimulateRequest):
 
 @app.post("/api/battle")
 def run_battle_mode(req: SimulateRequest):
+    _validate_scenario(req.scenario)
     sathi_engine = SimulationEngine(strategy="sathi", scenario=req.scenario, seed=req.seed)
     sathi_res = sathi_engine.run()
     
@@ -90,6 +97,7 @@ def run_battle_mode(req: SimulateRequest):
 
 @app.post("/api/compare")
 def compare_strategies(req: SimulateRequest):
+    _validate_scenario(req.scenario)
     sathi_engine = SimulationEngine(strategy="sathi", scenario=req.scenario, seed=req.seed)
     sathi_res = sathi_engine.run()
     
@@ -124,27 +132,55 @@ def compare_strategies(req: SimulateRequest):
 
 @app.post("/api/assign")
 def test_override_assignment(req: AssignRequest):
+    _validate_scenario(req.scenario)
     base_engine = SimulationEngine(strategy="sathi", scenario=req.scenario, seed=req.seed)
+    target_inc = next((i for i in base_engine.incidents if i.id == req.incident_id), None)
+    target_veh = next((v for v in base_engine.vehicles if v.id == req.vehicle_id), None)
+    if not target_inc:
+        raise HTTPException(status_code=400, detail=f"Incident '{req.incident_id}' not found in '{req.scenario}' scenario")
+    if not target_veh:
+        raise HTTPException(status_code=400, detail=f"Vehicle '{req.vehicle_id}' not found in '{req.scenario}' scenario")
+    if target_inc.agency != target_veh.agency and target_inc.agency != "multi":
+        raise HTTPException(status_code=400, detail=f"Vehicle {req.vehicle_id} ({target_veh.agency}) cannot serve {req.incident_id} ({target_inc.agency})")
+
     base_res = base_engine.run()
-    
     orig_decision = next((d for d in base_res.decisions if d.incident_id == req.incident_id), None)
     orig_v_id = orig_decision.vehicle_id if orig_decision else "None"
     
-    override_engine = SimulationEngine(strategy="sathi", scenario=req.scenario, seed=req.seed)
+    override_engine = SimulationEngine(
+        strategy="sathi",
+        scenario=req.scenario,
+        seed=req.seed,
+        forced_assignments={req.incident_id: req.vehicle_id}
+    )
     override_res = override_engine.run()
+    override_decision = next((d for d in override_res.decisions if d.incident_id == req.incident_id), None)
+    override_applied = bool(override_decision and override_decision.vehicle_id == req.vehicle_id)
     
     resp_delta = round(override_res.metrics.priority_weighted_response_time - base_res.metrics.priority_weighted_response_time, 2)
     outage_delta = round(override_res.metrics.coverage_outage_minutes - base_res.metrics.coverage_outage_minutes, 1)
+
+    if not override_applied:
+        recommendation = f"Override Blocked ({req.vehicle_id} unavailable/at capacity when {req.incident_id} dispatched)"
+    elif req.vehicle_id == orig_v_id:
+        recommendation = "Matches SATHI Optimal Assignment"
+    elif resp_delta < 0 and outage_delta <= 0:
+        recommendation = "Custom Override Improved Response & Coverage"
+    elif resp_delta >= 0 and outage_delta >= 0:
+        recommendation = "SATHI Default Assignment is Optimal"
+    else:
+        recommendation = "Custom Override Trade-off Evaluated"
     
     return {
         "incident_id": req.incident_id,
         "scenario": req.scenario,
         "original_vehicle": orig_v_id,
         "override_vehicle": req.vehicle_id,
+        "override_applied": override_applied,
         "impact": {
             "weighted_response_time_delta": resp_delta,
             "coverage_outage_delta_minutes": outage_delta,
-            "recommendation": "SATHI Default Assignment is Optimal" if resp_delta >= 0 and outage_delta >= 0 else "Custom Override Evaluated"
+            "recommendation": recommendation
         },
         "baseline_metrics": base_res.metrics,
         "override_metrics": override_res.metrics
@@ -152,10 +188,14 @@ def test_override_assignment(req: AssignRequest):
 
 @app.post("/api/ai-chat")
 def ai_assistant_query(req: AIChatRequest):
+    _validate_scenario(req.scenario)
+    if req.strategy not in VALID_STRATEGIES:
+        raise HTTPException(status_code=400, detail="Strategy must be 'sathi' or 'greedy'")
     query_lower = req.query.lower()
     engine = SimulationEngine(strategy=req.strategy, scenario=req.scenario, seed=req.seed)
     res = engine.run()
     m = res.metrics
+    sample_dec = res.decisions[0] if res.decisions else None
     
     if "fire" in query_lower or "water" in query_lower or "hydrant" in query_lower:
         answer = (
@@ -174,7 +214,19 @@ def ai_assistant_query(req: AIChatRequest):
         )
     elif "coverage" in query_lower or "outage" in query_lower or "rebalance" in query_lower:
         answer = (
-            f"Coverage preservation enforces Last Vehicle Protection and dispatches automated rebalancing transfers ({m.rebalance_moves_count} moves executed)."
+            f"Coverage preservation enforces Last Vehicle Protection and dispatches automated rebalancing transfers ({m.rebalance_moves_count} moves executed, "
+            f"resulting in {m.coverage_outage_minutes}m total outage duration in '{req.scenario.upper()}')."
+        )
+    elif "chosen" in query_lower or "why" in query_lower or "vehicle" in query_lower:
+        dec_info = f" For example, {sample_dec.vehicle_name} was assigned to {sample_dec.incident_id} (score {sample_dec.score}, distance {sample_dec.distance}u)." if sample_dec else ""
+        answer = (
+            f"SATHI scores every eligible vehicle using distance, priority urgency, quadrant coverage penalty (+1500 if last idle unit), "
+            f"and dual-slot carpool bonus (-25), picking the lowest score.{dec_info}"
+        )
+    elif "priority" in query_lower or "capacity" in query_lower or "slot" in query_lower:
+        answer = (
+            f"Priority 3 critical incidents (avg {m.avg_p3_response_time}m) lock an exclusive 2/2 vehicle and can override coverage limits. "
+            f"Priority 1 ({m.avg_p1_response_time}m avg) and Priority 2 ({m.avg_p2_response_time}m avg) incidents can share dual-slot vehicles (capacity utilization: {m.capacity_utilization_percent}%)."
         )
     else:
         answer = (
@@ -197,6 +249,9 @@ def ai_assistant_query(req: AIChatRequest):
 
 @app.get("/api/export/csv")
 def export_csv(strategy: str = "sathi", scenario: str = "medical", seed: int = 42):
+    if strategy not in VALID_STRATEGIES:
+        raise HTTPException(status_code=400, detail="Strategy must be 'sathi' or 'greedy'")
+    _validate_scenario(scenario)
     engine = SimulationEngine(strategy=strategy, scenario=scenario, seed=seed)
     res = engine.run()
     

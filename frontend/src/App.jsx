@@ -77,7 +77,12 @@ export default function App() {
     return () => clearInterval(timerRef.current);
   }, [isPlaying, speed, simResult]);
 
-  const togglePlay = () => setIsPlaying(!isPlaying);
+  const togglePlay = () => {
+    if (!isPlaying && activePage !== 'sim' && activePage !== 'battle') {
+      setActivePage('sim');
+    }
+    setIsPlaying(!isPlaying);
+  };
   const resetSim = () => {
     setIsPlaying(false);
     setCurrentStep(0);
@@ -182,7 +187,7 @@ export default function App() {
               )}
 
               {activePage === 'battle' && (
-                <BattlePage seed={seed} />
+                <BattlePage seed={seed} scenario={scenario} />
               )}
 
               {activePage === 'whatif' && currentSnapshot && (
@@ -190,11 +195,12 @@ export default function App() {
                   incidents={currentSnapshot.incidents}
                   vehicles={currentSnapshot.vehicles}
                   seed={seed}
+                  scenario={scenario}
                 />
               )}
 
               {activePage === 'assistant' && (
-                <AIAssistantPage strategy={strategy} seed={seed} />
+                <AIAssistantPage strategy={strategy} seed={seed} scenario={scenario} />
               )}
             </>
           )}

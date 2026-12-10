@@ -4,16 +4,18 @@ import { fetchBattleMode } from '../utils/api';
 import LiveGrid from '../components/LiveGrid';
 import ControlBar from '../components/ControlBar';
 
-export default function BattlePage({ seed }) {
+export default function BattlePage({ seed, scenario = 'medical' }) {
   const [battleData, setBattleData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [currentStep, setCurrentStep] = useState(0);
   const [isPlaying, setIsPlaying] = useState(false);
   const [speed, setSpeed] = useState(2);
+  const [cinematicMode, setCinematicMode] = useState(false);
 
   useEffect(() => {
     setLoading(true);
-    fetchBattleMode(seed)
+    setIsPlaying(false);
+    fetchBattleMode(seed, scenario)
       .then(data => {
         setBattleData(data);
         setCurrentStep(0);
@@ -23,7 +25,7 @@ export default function BattlePage({ seed }) {
         console.error(err);
         setLoading(false);
       });
-  }, [seed]);
+  }, [seed, scenario]);
 
   useEffect(() => {
     let timer;
@@ -92,7 +94,12 @@ export default function BattlePage({ seed }) {
             </span>
           </div>
 
-          <LiveGrid snapshot={greedySnap} currentStep={currentStep} />
+          <LiveGrid
+            snapshot={greedySnap}
+            currentStep={currentStep}
+            cinematicMode={cinematicMode}
+            toggleCinematicMode={() => setCinematicMode(!cinematicMode)}
+          />
 
           <div className="grid grid-cols-3 gap-2 font-mono text-xs text-center pt-1">
             <div className="p-2 bg-[#0B0F19] rounded-lg">
@@ -121,7 +128,12 @@ export default function BattlePage({ seed }) {
             </span>
           </div>
 
-          <LiveGrid snapshot={sathiSnap} currentStep={currentStep} />
+          <LiveGrid
+            snapshot={sathiSnap}
+            currentStep={currentStep}
+            cinematicMode={cinematicMode}
+            toggleCinematicMode={() => setCinematicMode(!cinematicMode)}
+          />
 
           <div className="grid grid-cols-3 gap-2 font-mono text-xs text-center pt-1">
             <div className="p-2 bg-[#0B0F19] rounded-lg border border-cyan-500/20">

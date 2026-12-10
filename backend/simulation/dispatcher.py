@@ -12,7 +12,8 @@ class BaseDispatcher:
         incident: IncidentState,
         vehicles: List[VehicleState],
         quadrants: Dict[int, QuadrantState],
-        step: int
+        step: int,
+        forced_vehicle_id: Optional[str] = None
     ) -> Optional[DispatchDecision]:
         raise NotImplementedError
 
@@ -22,7 +23,8 @@ class GreedyDispatcher(BaseDispatcher):
         incident: IncidentState,
         vehicles: List[VehicleState],
         quadrants: Dict[int, QuadrantState],
-        step: int
+        step: int,
+        forced_vehicle_id: Optional[str] = None
     ) -> Optional[DispatchDecision]:
         best_vehicle = None
         min_dist = float('inf')
@@ -39,6 +41,10 @@ class GreedyDispatcher(BaseDispatcher):
                     continue
             
             dist = calculate_distance(v.x, v.y, incident.x, incident.y)
+            if forced_vehicle_id and v.id == forced_vehicle_id:
+                best_vehicle = v
+                min_dist = dist
+                break
             if dist < min_dist:
                 min_dist = dist
                 best_vehicle = v
@@ -75,12 +81,61 @@ class SATHIDispatcher(BaseDispatcher):
     SATHI Multi-Domain Intelligence Engine v4.0:
     Handles Medical, Fire & Rescue, Police Tactical, and Multi-Agency Disaster Incidents.
     """
+    def _is_vehicle_eligible(self, v: VehicleState, incident: IncidentState, eligible_vehicles: List[VehicleState], allow_non_swat: bool = False) -> bool:
+        if incident.agency == "fire":
+            return v.water_level >= 20.0 and v.occupied_slots < v.capacity
+        if incident.agency == "police":
+            if not allow_non_swat and incident.threat_level == 3 and v.unit_type != "swat":
+                swat_avail = any(
+                    alt.unit_type == "swat" and alt.status in ("idle", "rebalancing") and alt.occupied_slots == 0
+                    for alt in eligible_vehicles
+                )
+                if swat_avail:
+                    return False
+            if incident.priority == 3:
+                return v.occupied_slots == 0 and len(v.patients) == 0
+            return v.occupied_slots < v.capacity and not any(p.priority == 3 for p in v.patients)
+        # Medical
+        if incident.priority == 3:
+            return v.occupied_slots == 0 and len(v.patients) == 0
+        return v.occupied_slots < v.capacity and not any(p.priority == 3 for p in v.patients)
+
+    def _score_vehicle(self, v: VehicleState, incident: IncidentState, quad_idle_counts: Dict[int, int]) -> Tuple[float, float, Dict[str, float], bool]:
+        v_quad = v.current_quadrant
+        idle_in_quad = quad_idle_counts.get(v_quad, 0)
+        dist = calculate_distance(v.x, v.y, incident.x, incident.y)
+        dist_cost = dist * 1.0
+        p_weight = incident.priority_weight
+        priority_cost = (10.0 - p_weight) * 0.5
+
+        coverage_penalty = 0.0
+        cov_override = False
+        if (v.status in ("idle", "rebalancing")) and (v.occupied_slots == 0):
+            if idle_in_quad == 1:
+                coverage_penalty = 1500.0
+                if incident.priority == 3:
+                    cov_override = True
+            elif idle_in_quad == 2:
+                coverage_penalty = 200.0
+
+        capacity_bonus = 25.0 if (v.occupied_slots == 1 and incident.priority in (1, 2)) else 0.0
+        score = dist_cost + priority_cost + coverage_penalty - capacity_bonus
+        breakdown = {
+            "distance_cost": round(dist_cost, 2),
+            "priority_cost": round(priority_cost, 2),
+            "coverage_penalty": round(coverage_penalty, 2),
+            "capacity_bonus": round(capacity_bonus, 2),
+            "total_score": round(score, 2)
+        }
+        return score, dist, breakdown, cov_override
+
     def assign(
         self,
         incident: IncidentState,
         vehicles: List[VehicleState],
         quadrants: Dict[int, QuadrantState],
-        step: int
+        step: int,
+        forced_vehicle_id: Optional[str] = None
     ) -> Optional[DispatchDecision]:
         
         eligible_vehicles = [
@@ -97,6 +152,28 @@ class SATHIDispatcher(BaseDispatcher):
             if (v.status in ("idle", "rebalancing")) and v.occupied_slots == 0:
                 quad_idle_counts[v.current_quadrant] += 1
 
+        if forced_vehicle_id:
+            forced_v = next((v for v in eligible_vehicles if v.id == forced_vehicle_id), None)
+            if forced_v and self._is_vehicle_eligible(forced_v, incident, eligible_vehicles, allow_non_swat=True):
+                score, dist, breakdown, cov_override = self._score_vehicle(forced_v, incident, quad_idle_counts)
+                is_last = (forced_v.status in ("idle", "rebalancing")) and (forced_v.occupied_slots == 0) and (quad_idle_counts.get(forced_v.current_quadrant, 0) == 1)
+                return DispatchDecision(
+                    step=step,
+                    incident_id=incident.id,
+                    agency=incident.agency,
+                    priority=incident.priority,
+                    vehicle_id=forced_v.id,
+                    vehicle_name=forced_v.name,
+                    distance=round(dist, 2),
+                    score=round(score, 2),
+                    explanation=(
+                        f"What-If Override assigned {forced_v.name} to {incident.id} (P{incident.priority}):\n"
+                        f"• Manual override distance: {dist:.1f} units"
+                    ),
+                    score_breakdown=breakdown,
+                    coverage_override=cov_override or is_last
+                )
+
         best_vehicle = None
         min_score = float('inf')
         best_breakdown = {}
@@ -105,27 +182,8 @@ class SATHIDispatcher(BaseDispatcher):
         skipped_due_to_coverage = False
 
         for v in eligible_vehicles:
-            # Domain-Specific Rules
-            if incident.agency == "fire":
-                # Fire Engine must have at least 20% water level
-                if v.water_level < 20.0:
-                    continue
-                # F3 Industrial Blaze prefers Tanker / Ladder
-                if incident.fire_severity == 3 and v.vehicle_type == "pumper" and len(eligible_vehicles) > 2:
-                    pass
-            elif incident.agency == "police":
-                # Threat level T3 requires SWAT unit if available
-                if incident.threat_level == 3 and v.unit_type != "swat":
-                    swat_avail = any(alt.unit_type == "swat" and alt.status == "idle" for alt in eligible_vehicles)
-                    if swat_avail:
-                        continue
-            else: # Medical
-                if incident.priority == 3:
-                    if v.occupied_slots > 0 or len(v.patients) > 0:
-                        continue
-                else:
-                    if v.occupied_slots >= v.capacity or any(p.priority == 3 for p in v.patients):
-                        continue
+            if not self._is_vehicle_eligible(v, incident, eligible_vehicles):
+                continue
 
             v_quad = v.current_quadrant
             idle_in_quad = quad_idle_counts.get(v_quad, 0)
@@ -144,39 +202,14 @@ class SATHIDispatcher(BaseDispatcher):
                     skipped_due_to_coverage = True
                     continue
 
-            dist = calculate_distance(v.x, v.y, incident.x, incident.y)
-            dist_cost = dist * 1.0
-            p_weight = incident.priority_weight
-            priority_cost = (10.0 - p_weight) * 0.5
-            
-            # Coverage Penalty
-            coverage_penalty = 0.0
-            if (v.status in ("idle", "rebalancing")) and (v.occupied_slots == 0):
-                if idle_in_quad == 1:
-                    coverage_penalty = 1500.0
-                    if incident.priority == 3:
-                        coverage_override_triggered = True
-                elif idle_in_quad == 2:
-                    coverage_penalty = 200.0
-
-            # Capacity Bonus
-            capacity_bonus = 0.0
-            if v.occupied_slots == 1 and incident.priority in (1, 2):
-                capacity_bonus = 25.0
-
-            score = dist_cost + priority_cost + coverage_penalty - capacity_bonus
+            score, dist, breakdown, cov_override = self._score_vehicle(v, incident, quad_idle_counts)
             
             if score < min_score:
                 min_score = score
                 best_vehicle = v
                 best_dist = dist
-                best_breakdown = {
-                    "distance_cost": round(dist_cost, 2),
-                    "priority_cost": round(priority_cost, 2),
-                    "coverage_penalty": round(coverage_penalty, 2),
-                    "capacity_bonus": round(capacity_bonus, 2),
-                    "total_score": round(score, 2)
-                }
+                best_breakdown = breakdown
+                coverage_override_triggered = cov_override
 
         if not best_vehicle:
             return None

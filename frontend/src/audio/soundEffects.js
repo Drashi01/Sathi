@@ -2,23 +2,24 @@
 
 class SoundEffects {
   constructor() {
-    self.audioCtx = null;
+    this.audioCtx = null;
     this.enabled = true;
   }
 
   init() {
     if (!this.audioCtx) {
       const AudioContext = window.AudioContext || window.webkitAudioContext;
+      if (!AudioContext) return false;
       this.audioCtx = new AudioContext();
     }
     if (this.audioCtx.state === 'suspended') {
       this.audioCtx.resume();
     }
+    return true;
   }
 
   playSiren() {
-    if (!this.enabled) return;
-    this.init();
+    if (!this.enabled || !this.init()) return;
     try {
       const osc = this.audioCtx.createOscillator();
       const gain = this.audioCtx.createGain();
@@ -43,8 +44,7 @@ class SoundEffects {
   }
 
   playDispatchChime() {
-    if (!this.enabled) return;
-    this.init();
+    if (!this.enabled || !this.init()) return;
     try {
       const osc = this.audioCtx.createOscillator();
       const gain = this.audioCtx.createGain();
@@ -69,8 +69,7 @@ class SoundEffects {
   }
 
   playAlert() {
-    if (!this.enabled) return;
-    this.init();
+    if (!this.enabled || !this.init()) return;
     try {
       const osc = this.audioCtx.createOscillator();
       const gain = this.audioCtx.createGain();

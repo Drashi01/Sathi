@@ -61,7 +61,7 @@ export default function CoveragePanel({ snapshot, outageMinutes }) {
                     isOutage ? 'text-red-400' : 'text-cyan-400'
                   }`}
                 >
-                  {q.idle_vehicles} / 5
+                  {q.idle_vehicles} / {q.total_vehicles || 5}
                 </span>
               </div>
 
@@ -71,7 +71,7 @@ export default function CoveragePanel({ snapshot, outageMinutes }) {
                   className={`h-full transition-all duration-300 ${
                     isOutage ? 'bg-red-500' : 'bg-gradient-to-r from-cyan-500 to-emerald-400'
                   }`}
-                  style={{ width: `${(q.idle_vehicles / 5) * 100}%` }}
+                  style={{ width: `${Math.min(100, (q.idle_vehicles / Math.max(1, q.total_vehicles || 5)) * 100)}%` }}
                 />
               </div>
             </div>

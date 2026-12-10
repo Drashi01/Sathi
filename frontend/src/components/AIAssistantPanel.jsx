@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { Bot, Send, Sparkles, MessageSquare } from 'lucide-react';
 import { askAIAssistant } from '../utils/api';
 
-export default function AIAssistantPanel({ strategy, seed }) {
+export default function AIAssistantPanel({ strategy, seed, scenario = 'medical' }) {
   const [query, setQuery] = useState('');
   const [messages, setMessages] = useState([
     {
@@ -22,7 +22,7 @@ export default function AIAssistantPanel({ strategy, seed }) {
     setLoading(true);
 
     try {
-      const res = await askAIAssistant(textToSend, strategy, seed);
+      const res = await askAIAssistant(textToSend, strategy, seed, scenario);
       setMessages(prev => [...prev, { sender: 'bot', text: res.answer }]);
     } catch (e) {
       setMessages(prev => [...prev, { sender: 'bot', text: 'Error querying AI assistant.' }]);

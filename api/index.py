@@ -10,6 +10,3 @@ for path in [root_dir, backend_dir]:
         sys.path.insert(0, path)
 
 from main import app
-
-# Expose app for Vercel Serverless Function
-handler = app

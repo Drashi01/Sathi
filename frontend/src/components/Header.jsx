@@ -37,7 +37,7 @@ export default function Header({
                 SATHI
               </h1>
               <span className="px-2 py-0.5 text-[10px] font-bold tracking-widest uppercase rounded bg-cyan-950 text-cyan-400 border border-cyan-800">
-                v3.0 MVP
+                v4.0
               </span>
             </div>
             <p className="text-xs text-slate-400 font-medium">

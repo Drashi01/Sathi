@@ -1,4 +1,4 @@
-import numpy as np
+import random
 from typing import List, Tuple
 from .models import IncidentState, VehicleState, QuadrantState, TrafficZone, HydrantStation
 
@@ -37,11 +37,10 @@ def is_in_traffic_zone(x: float, y: float, zones: List[TrafficZone]) -> Tuple[bo
 
 # 🚑 Medical Incidents & Fleet
 def generate_incidents(count: int = 100, seed: int = 42) -> List[IncidentState]:
-    rng = np.random.RandomState(seed)
+    rng = random.Random(seed)
     incidents = []
-    arrival_times = rng.randint(0, 60, size=count)
-    arrival_times.sort()
-    priorities = rng.choice([1, 2, 3], size=count, p=[0.60, 0.30, 0.10])
+    arrival_times = sorted(rng.randrange(0, 60) for _ in range(count))
+    priorities = rng.choices([1, 2, 3], weights=[0.60, 0.30, 0.10], k=count)
     
     for i in range(count):
         x = round(float(rng.uniform(2.0, 98.0)), 2)
@@ -84,11 +83,10 @@ def generate_initial_vehicles() -> List[VehicleState]:
 
 # 🚒 Fire Incidents & Fleet
 def generate_fire_incidents(count: int = 100, seed: int = 42) -> List[IncidentState]:
-    rng = np.random.RandomState(seed + 100)
+    rng = random.Random(seed + 100)
     incidents = []
-    arrival_times = rng.randint(0, 60, size=count)
-    arrival_times.sort()
-    priorities = rng.choice([1, 2, 3], size=count, p=[0.55, 0.35, 0.10])
+    arrival_times = sorted(rng.randrange(0, 60) for _ in range(count))
+    priorities = rng.choices([1, 2, 3], weights=[0.55, 0.35, 0.10], k=count)
     
     for i in range(count):
         x = round(float(rng.uniform(2.0, 98.0)), 2)
@@ -137,11 +135,10 @@ def generate_fire_vehicles() -> List[VehicleState]:
 
 # 🚔 Police Incidents & Fleet
 def generate_police_incidents(count: int = 100, seed: int = 42) -> List[IncidentState]:
-    rng = np.random.RandomState(seed + 200)
+    rng = random.Random(seed + 200)
     incidents = []
-    arrival_times = rng.randint(0, 60, size=count)
-    arrival_times.sort()
-    priorities = rng.choice([1, 2, 3], size=count, p=[0.60, 0.30, 0.10])
+    arrival_times = sorted(rng.randrange(0, 60) for _ in range(count))
+    priorities = rng.choices([1, 2, 3], weights=[0.60, 0.30, 0.10], k=count)
     
     for i in range(count):
         x = round(float(rng.uniform(2.0, 98.0)), 2)

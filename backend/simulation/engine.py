@@ -1,6 +1,6 @@
 import time
 import math
-from typing import List, Dict, Any, Tuple
+from typing import List, Dict, Any, Tuple, Optional
 from .models import (
     IncidentState, VehicleState, Patient, QuadrantState, TrafficZone, HydrantStation,
     StepSnapshot, Metrics, SimulationResult, DispatchDecision
@@ -14,10 +14,18 @@ from .generator import (
 from .dispatcher import SATHIDispatcher, GreedyDispatcher, calculate_distance
 
 class SimulationEngine:
-    def __init__(self, strategy: str = "sathi", scenario: str = "medical", seed: int = 42, custom_incidents: List[IncidentState] = None):
+    def __init__(
+        self,
+        strategy: str = "sathi",
+        scenario: str = "medical",
+        seed: int = 42,
+        custom_incidents: List[IncidentState] = None,
+        forced_assignments: Optional[Dict[str, str]] = None
+    ):
         self.strategy_name = strategy
         self.scenario = scenario
         self.seed = seed
+        self.forced_assignments = forced_assignments or {}
         
         if strategy == "sathi":
             self.dispatcher = SATHIDispatcher()
@@ -29,23 +37,25 @@ class SimulationEngine:
         
         # Load Scenario Specific Fleet & Incidents
         if scenario == "fire":
-            self.incidents = custom_incidents or generate_fire_incidents(count=100, seed=seed)
+            self.incidents = custom_incidents if custom_incidents is not None else generate_fire_incidents(count=100, seed=seed)
             self.vehicles = generate_fire_vehicles()
         elif scenario == "police":
-            self.incidents = custom_incidents or generate_police_incidents(count=100, seed=seed)
+            self.incidents = custom_incidents if custom_incidents is not None else generate_police_incidents(count=100, seed=seed)
             self.vehicles = generate_police_vehicles()
         elif scenario == "unified":
             med_inc = generate_incidents(count=35, seed=seed)
             fire_inc = generate_fire_incidents(count=35, seed=seed)
             pol_inc = generate_police_incidents(count=30, seed=seed)
-            self.incidents = custom_incidents or (med_inc + fire_inc + pol_inc)
+            self.incidents = custom_incidents if custom_incidents is not None else (med_inc + fire_inc + pol_inc)
             self.incidents.sort(key=lambda x: x.arrival_time)
             self.vehicles = generate_initial_vehicles() + generate_fire_vehicles() + generate_police_vehicles()
         else: # medical
-            self.incidents = custom_incidents or generate_incidents(count=100, seed=seed)
+            self.incidents = custom_incidents if custom_incidents is not None else generate_incidents(count=100, seed=seed)
             self.vehicles = generate_initial_vehicles()
 
         self.quadrants = {q.id: q.model_copy(deep=True) for q in get_quadrant_definitions()}
+        for q_id, q_state in self.quadrants.items():
+            q_state.total_vehicles = sum(1 for v in self.vehicles if v.home_quadrant == q_id)
         self.snapshots: List[StepSnapshot] = []
         self.decisions: List[DispatchDecision] = []
         self.rebalance_events: List[str] = []
@@ -109,7 +119,8 @@ class SimulationEngine:
                     incident=inc,
                     vehicles=self.vehicles,
                     quadrants=self.quadrants,
-                    step=current_time
+                    step=current_time,
+                    forced_vehicle_id=self.forced_assignments.get(inc.id)
                 )
                 if decision:
                     v = next(veh for veh in self.vehicles if veh.id == decision.vehicle_id)

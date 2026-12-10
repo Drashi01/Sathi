@@ -1,20 +1,34 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { Sliders, Play, ArrowRight, ShieldAlert, CheckCircle, RefreshCw } from 'lucide-react';
 import { submitWhatIfAssign } from '../utils/api';
 
-export default function WhatIfPanel({ incidents, vehicles, seed }) {
-  const [selectedInc, setSelectedInc] = useState(incidents?.[0]?.id || 'INC-001');
-  const [selectedVeh, setSelectedVeh] = useState(vehicles?.[0]?.id || 'V-01');
+export default function WhatIfPanel({ incidents, vehicles, seed, scenario = 'medical' }) {
+  const [selectedInc, setSelectedInc] = useState(incidents?.[0]?.id || 'MED-001');
+  const [selectedVeh, setSelectedVeh] = useState(vehicles?.[0]?.id || 'AMB-01');
   const [loading, setLoading] = useState(false);
   const [result, setResult] = useState(null);
+  const [error, setError] = useState(null);
+
+  useEffect(() => {
+    if (incidents?.length && !incidents.some(i => i.id === selectedInc)) {
+      setSelectedInc(incidents[0].id);
+    }
+    if (vehicles?.length && !vehicles.some(v => v.id === selectedVeh)) {
+      setSelectedVeh(vehicles[0].id);
+    }
+    setResult(null);
+    setError(null);
+  }, [incidents, vehicles, scenario]);
 
   const handleSimulate = async () => {
     setLoading(true);
+    setError(null);
     try {
-      const res = await submitWhatIfAssign(selectedInc, selectedVeh, seed);
+      const res = await submitWhatIfAssign(selectedInc, selectedVeh, seed, scenario);
       setResult(res);
     } catch (e) {
       console.error(e);
+      setError(e.message || 'Failed to evaluate custom assignment');
     } finally {
       setLoading(false);
     }
@@ -65,7 +79,7 @@ export default function WhatIfPanel({ incidents, vehicles, seed }) {
           >
             {vehicles?.map(v => (
               <option key={v.id} value={v.id}>
-                {v.name} (Q{v.current_quadrant}, {v.occupied_slots}/2 slots)
+                {v.name} (Q{v.current_quadrant}, {v.occupied_slots}/{v.capacity} slots)
               </option>
             ))}
           </select>
@@ -82,6 +96,12 @@ export default function WhatIfPanel({ incidents, vehicles, seed }) {
           </button>
         </div>
       </div>
+
+      {error && (
+        <div className="p-3 mb-4 rounded-xl bg-red-950/40 border border-red-800 text-red-300 text-xs font-mono">
+          {error}
+        </div>
+      )}
 
       {/* Results Comparison Card */}
       {result && (
